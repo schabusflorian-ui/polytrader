@@ -6,9 +6,12 @@ Updates position current_price from latest market data to enable real-time P&L c
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import TYPE_CHECKING, Optional
+
+import httpx
 
 from polytrader.core.exceptions import DataError, DatabaseError
 from polytrader.core.logging import get_logger
@@ -97,6 +100,82 @@ class PositionPriceUpdateService:
         self.freshness_validator = PriceFreshnessValidator() if validate_freshness else None
         self.fetch_live_prices = fetch_live_prices
         self._clob_client = clob_client
+        self._gamma_http_client: Optional[httpx.Client] = None
+
+    def _get_gamma_http_client(self) -> httpx.Client:
+        """Get or lazily create a lightweight httpx client for Gamma API."""
+        if self._gamma_http_client is None:
+            self._gamma_http_client = httpx.Client(
+                base_url="https://gamma-api.polymarket.com",
+                timeout=10.0,
+            )
+        return self._gamma_http_client
+
+    def _fetch_gamma_price(self, market_id: str, outcome_name: str) -> Optional[Decimal]:
+        """Fetch outcome price from Gamma API as a last-resort fallback.
+
+        The Gamma API reliably returns outcomePrices for all open markets,
+        unlike the CLOB which returns "Invalid token id" for some markets.
+
+        Args:
+            market_id: Market ID.
+            outcome_name: Outcome name (e.g. "Yes", "No") to match the correct price.
+
+        Returns:
+            Decimal price, or None if fetch failed.
+        """
+        try:
+            client = self._get_gamma_http_client()
+            response = client.get(f"/markets/{market_id}")
+
+            if response.status_code != 200:
+                return None
+
+            data = response.json()
+
+            # Parse outcomePrices (may be JSON string or list)
+            raw_prices = data.get("outcomePrices", [])
+            if isinstance(raw_prices, str):
+                raw_prices = json.loads(raw_prices)
+            if not raw_prices:
+                return None
+
+            # Parse outcomes list to match by name
+            raw_outcomes = data.get("outcomes", [])
+            if isinstance(raw_outcomes, str):
+                raw_outcomes = json.loads(raw_outcomes)
+
+            # Find the matching outcome index by name
+            price_val = None
+            if raw_outcomes:
+                for i, name in enumerate(raw_outcomes):
+                    if i < len(raw_prices) and str(name).strip().lower() == outcome_name.strip().lower():
+                        price_val = float(raw_prices[i])
+                        break
+
+            # Fallback: use first price for binary markets if name match failed
+            if price_val is None and len(raw_prices) >= 1:
+                price_val = float(raw_prices[0])
+
+            if price_val is None or price_val <= 0:
+                return None
+
+            gamma_price = Decimal(str(price_val)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+            logger.debug(
+                "live_price_gamma_fallback",
+                market_id=market_id,
+                outcome_name=outcome_name,
+                price=str(gamma_price),
+            )
+            return gamma_price
+
+        except Exception as e:
+            logger.debug(
+                "live_price_gamma_fetch_failed",
+                market_id=market_id,
+                error=str(e),
+            )
+            return None
 
     def _get_clob_client(self) -> CLOBClient:
         """Get or lazily create CLOBClient (no auth needed for read-only endpoints)."""
@@ -255,6 +334,19 @@ class PositionPriceUpdateService:
                     bar_age_seconds=(now - bars[0].timestamp).total_seconds(),
                 )
                 return fallback_price
+
+            # Tier 3: Gamma API outcomePrices (reliable for all open markets)
+            gamma_price = self._fetch_gamma_price(outcome.market_id, outcome.name)
+            if gamma_price is not None and gamma_price > 0:
+                outcome.price = gamma_price
+                outcome.updated_at = now
+                logger.debug(
+                    "live_price_gamma_fallback_applied",
+                    outcome_id=outcome.id,
+                    market_id=outcome.market_id,
+                    price=str(gamma_price),
+                )
+                return gamma_price
 
             return None
 

@@ -586,10 +586,11 @@ class MarketDiscoveryService:
 
                             # Process outcomes for each upserted market
                             for (market, market_data, market_id, market_exists), db_market in zip(markets_to_process, db_markets):
-                                # If market already existed, count as skipped (but condition_id was updated if needed)
+                                # If market already existed, count as skipped for market creation
+                                # but still refresh outcome prices (otherwise outcome.price freezes
+                                # at initial discovery value and causes stale position prices)
                                 if market_exists:
                                     batch_skipped += 1
-                                    continue
 
                                 # Extract and sync outcomes from the bulk API response
                                 # (No separate API call needed - outcomes are embedded in market data)
@@ -678,10 +679,11 @@ class MarketDiscoveryService:
                                         )
                                         continue
 
-                                    # If market already existed, count as skipped (but condition_id was updated if needed)
+                                    # If market already existed, count as skipped for market creation
+                                    # but still refresh outcome prices (otherwise outcome.price freezes
+                                    # at initial discovery value and causes stale position prices)
                                     if market_exists:
                                         batch_skipped += 1
-                                        continue
 
                                     # Extract and sync outcomes from the bulk API response
                                     try:
