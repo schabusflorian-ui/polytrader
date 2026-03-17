@@ -369,11 +369,15 @@ class OrderbookStreamingService:
             parsed_bids = [{"price": Decimal(str(b["price"])), "size": Decimal(str(b["size"]))} for b in bids]
             parsed_asks = [{"price": Decimal(str(a["price"])), "size": Decimal(str(a["size"]))} for a in asks]
 
+            # Sort: bids descending (best first), asks ascending (best first)
+            parsed_bids.sort(key=lambda x: x["price"], reverse=True)
+            parsed_asks.sort(key=lambda x: x["price"])
+
             # Get best bid/ask
-            best_bid_price = Decimal(str(bids[0]["price"])) if bids else None
-            best_bid_size = Decimal(str(bids[0]["size"])) if bids else None
-            best_ask_price = Decimal(str(asks[0]["price"])) if asks else None
-            best_ask_size = Decimal(str(asks[0]["size"])) if asks else None
+            best_bid_price = parsed_bids[0]["price"] if parsed_bids else None
+            best_bid_size = parsed_bids[0]["size"] if parsed_bids else None
+            best_ask_price = parsed_asks[0]["price"] if parsed_asks else None
+            best_ask_size = parsed_asks[0]["size"] if parsed_asks else None
 
             snapshot = OrderbookSnapshot(
                 market_id=market_id,

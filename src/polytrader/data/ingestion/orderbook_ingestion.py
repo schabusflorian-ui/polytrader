@@ -245,10 +245,14 @@ class OrderbookIngestionService:
             for a in asks
         ]
 
-        best_bid_price = Decimal(str(bids[0]["price"])) if bids else None
-        best_bid_size = Decimal(str(bids[0]["size"])) if bids else None
-        best_ask_price = Decimal(str(asks[0]["price"])) if asks else None
-        best_ask_size = Decimal(str(asks[0]["size"])) if asks else None
+        # Sort: bids descending (best first), asks ascending (best first)
+        parsed_bids.sort(key=lambda x: Decimal(x["price"]), reverse=True)
+        parsed_asks.sort(key=lambda x: Decimal(x["price"]))
+
+        best_bid_price = Decimal(parsed_bids[0]["price"]) if parsed_bids else None
+        best_bid_size = Decimal(parsed_bids[0]["size"]) if parsed_bids else None
+        best_ask_price = Decimal(parsed_asks[0]["price"]) if parsed_asks else None
+        best_ask_size = Decimal(parsed_asks[0]["size"]) if parsed_asks else None
 
         # Compute derived fields at construction time (model is frozen)
         spread = None

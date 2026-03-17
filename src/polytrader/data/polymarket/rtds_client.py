@@ -358,6 +358,10 @@ class RTDSClient:
                 size = Decimal(str(ask["size"]))
                 asks.append({"price": price, "size": size})
 
+            # Sort: bids descending (best first), asks ascending (best first)
+            bids.sort(key=lambda x: x["price"], reverse=True)
+            asks.sort(key=lambda x: x["price"])
+
             # Calculate best bid/ask
             best_bid_price = bids[0]["price"] if bids else None
             best_bid_size = bids[0]["size"] if bids else None

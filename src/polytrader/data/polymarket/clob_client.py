@@ -829,11 +829,30 @@ class CLOBClient:
             except (InvalidOperation, ValueError, TypeError):
                 return None, None
 
-        best_bid = bids[0] if bids else None
-        best_ask = asks[0] if asks else None
+        # Parse all levels, filtering out invalid entries
+        parsed_bids = [
+            {"price": p, "size": s}
+            for b in bids
+            for p, s in [_parse_level(b)]
+            if p is not None
+        ]
+        parsed_asks = [
+            {"price": p, "size": s}
+            for a in asks
+            for p, s in [_parse_level(a)]
+            if p is not None
+        ]
 
-        best_bid_price, best_bid_size = _parse_level(best_bid) if best_bid else (None, None)
-        best_ask_price, best_ask_size = _parse_level(best_ask) if best_ask else (None, None)
+        # Sort bids descending (best/highest first), asks ascending (best/lowest first).
+        # The CLOB API returns bids ascending and asks descending (worst-first),
+        # which is the opposite of standard orderbook convention.
+        parsed_bids.sort(key=lambda x: x["price"], reverse=True)
+        parsed_asks.sort(key=lambda x: x["price"])
+
+        best_bid_price = parsed_bids[0]["price"] if parsed_bids else None
+        best_bid_size = parsed_bids[0]["size"] if parsed_bids else None
+        best_ask_price = parsed_asks[0]["price"] if parsed_asks else None
+        best_ask_size = parsed_asks[0]["size"] if parsed_asks else None
 
         midpoint = None
         spread = None
@@ -852,16 +871,12 @@ class CLOBClient:
             midpoint=midpoint,
             spread=spread,
             bids=[
-                {"price": str(p), "size": str(s)}
-                for b in bids
-                for p, s in [_parse_level(b)]
-                if p is not None
+                {"price": str(lvl["price"]), "size": str(lvl["size"])}
+                for lvl in parsed_bids
             ],
             asks=[
-                {"price": str(p), "size": str(s)}
-                for a in asks
-                for p, s in [_parse_level(a)]
-                if p is not None
+                {"price": str(lvl["price"]), "size": str(lvl["size"])}
+                for lvl in parsed_asks
             ],
         )
 
