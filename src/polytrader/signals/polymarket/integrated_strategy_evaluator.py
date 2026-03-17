@@ -537,13 +537,31 @@ class IntegratedStrategyEvaluator:
 
         # Check if Kelly fraction is positive (if available)
         if kelly_fraction is not None and kelly_fraction <= 0:
+            # If edge is positive and it's a value bet, the Kelly zero is likely
+            # due to no track record (sample_size=0) rather than a genuine no-edge
+            # signal.  Use fixed fractional sizing to bootstrap the track record.
+            if edge_calc.is_value_bet and edge_calc.edge_percentage > 0:
+                NO_HISTORY_BASE_FRACTION = 0.01  # 1% of equity
+                if account_equity and account_equity > 0:
+                    fixed_size = account_equity * Decimal(str(
+                        NO_HISTORY_BASE_FRACTION * min(1.0, confidence_score)
+                    ))
+                    logger.info(
+                        "kelly_no_history_fixed_sizing",
+                        kelly_fraction=kelly_fraction,
+                        confidence_score=confidence_score,
+                        edge_percentage=edge_calc.edge_percentage,
+                        fixed_size=float(fixed_size),
+                    )
+                    return "TAKE", fixed_size
+
+            # Genuine no-edge: still skip
             logger.info(
                 "integrated_evaluator_skip",
-                reason="kelly_fraction_zero_or_negative",
+                reason="kelly_fraction_zero_no_edge",
                 kelly_fraction=kelly_fraction,
                 confidence_score=confidence_score,
                 edge_percentage=edge_calc.edge_percentage,
-                message="Kelly engine returned 0 or negative size (e.g. no history or error); signal dropped",
             )
             return "SKIP", None
 

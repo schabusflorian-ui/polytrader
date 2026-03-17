@@ -193,19 +193,25 @@ class OrchestratorInitializer:
             )
             logger.info("ic_computation_service_initialized")
 
-            # Initialize outcome tracker (Agent 10 & 12)
+            # Initialize outcome tracker (Agent 10, Agent 12, Strategy Performance)
             kelly_engine = None
             if hasattr(self.trade_planner, "kelly_engine"):
                 kelly_engine = self.trade_planner.kelly_engine
 
+            performance_tracker = None
+            if hasattr(self.trade_planner, "performance_tracker"):
+                performance_tracker = self.trade_planner.performance_tracker
+
             self.outcome_tracker = initialize_outcome_tracker(
                 kelly_engine=kelly_engine,
                 ic_outcome_store=self.outcome_store,
+                performance_tracker=performance_tracker,
             )
             logger.info(
                 "outcome_tracker_initialized",
                 edge_tracking=kelly_engine is not None,
                 ic_tracking=True,
+                performance_tracking=performance_tracker is not None,
             )
 
             logger.info(

@@ -1,7 +1,8 @@
 """
 Outcome tracker for recording trade results.
 
-Records outcomes for both Agent 10 (Edge Estimation) and Agent 12 (IC Analysis).
+Records outcomes for Agent 10 (Edge Estimation), Agent 12 (IC Analysis),
+and Strategy Performance (Kelly calibrator track record).
 """
 
 from __future__ import annotations
@@ -19,15 +20,17 @@ logger = get_logger(__name__)
 class OutcomeTracker:
     """Tracks trade outcomes for adaptive learning and IC calculation."""
     
-    def __init__(self, kelly_engine=None, ic_outcome_store=None):
+    def __init__(self, kelly_engine=None, ic_outcome_store=None, performance_tracker=None):
         """Initialize outcome tracker.
-        
+
         Args:
             kelly_engine: Kelly bet sizing engine (for Agent 10 outcome recording).
             ic_outcome_store: IC outcome store (for Agent 12 outcome recording).
+            performance_tracker: Strategy performance tracker (for Kelly calibrator track record).
         """
         self.kelly_engine = kelly_engine
         self.ic_outcome_store = ic_outcome_store
+        self.performance_tracker = performance_tracker
         self._outcome_count = 0
     
     def record_trade_outcome(
@@ -42,6 +45,7 @@ class OutcomeTracker:
         This records outcomes for:
         1. Agent 10 (Edge Estimation) - for Bayesian calibration
         2. Agent 12 (IC Analysis) - for IC computation
+        3. Strategy Performance - for Kelly calibrator track record
         
         Args:
             trade: Completed trade.
@@ -59,7 +63,11 @@ class OutcomeTracker:
             # Record for Agent 12 (IC Analysis)
             if self.ic_outcome_store is not None and original_signal is not None:
                 self._record_ic_outcome(trade, original_signal)
-            
+
+            # Record for Strategy Performance (Kelly calibrator track record)
+            if self.performance_tracker is not None:
+                self._record_strategy_performance(trade, original_signal)
+
             logger.debug(
                 "outcome_recorded",
                 trade_id=trade.id if hasattr(trade, 'id') else None,
@@ -177,9 +185,55 @@ class OutcomeTracker:
                 strategy=original_signal.source if original_signal else "unknown",
             )
     
+    def _record_strategy_performance(self, trade: Trade, original_signal: Optional[Signal]) -> None:
+        """Record outcome for strategy performance tracking (Kelly calibrator).
+
+        Feeds trade results into StrategyPerformanceTracker so the Kelly
+        calibrator's sample_size grows and conservative bounds relax.
+
+        Args:
+            trade: Completed trade.
+            original_signal: Original signal that triggered the trade.
+        """
+        try:
+            from polytrader.signals.polymarket.strategies.base_strategy import TradeOutcome
+
+            strategy_name = (
+                original_signal.source if original_signal and original_signal.source
+                else getattr(trade, "strategy_name", "unknown")
+            )
+
+            pnl = float(trade.pnl) if hasattr(trade, "pnl") else 0.0
+
+            outcome = TradeOutcome(
+                market_id=str(trade.market_id),
+                outcome_id=str(getattr(trade, "outcome_id", "")),
+                signal=original_signal,
+                entry_price=float(trade.entry_price),
+                exit_price=float(trade.exit_price) if hasattr(trade, "exit_price") else float(trade.entry_price),
+                pnl=pnl,
+                was_profitable=pnl > 0,
+            )
+
+            self.performance_tracker.record_trade_outcome(strategy_name, outcome)
+
+            logger.info(
+                "strategy_performance_recorded",
+                strategy=strategy_name,
+                pnl=f"${pnl:.2f}",
+                was_profitable=pnl > 0,
+            )
+
+        except Exception as e:
+            logger.error(
+                "strategy_performance_recording_failed",
+                error=str(e),
+                exc_info=True,
+            )
+
     def get_stats(self) -> dict:
         """Get outcome tracking statistics.
-        
+
         Returns:
             Dict with outcome counts and status.
         """
@@ -187,6 +241,7 @@ class OutcomeTracker:
             "total_outcomes_recorded": self._outcome_count,
             "edge_tracking_enabled": self.kelly_engine is not None,
             "ic_tracking_enabled": self.ic_outcome_store is not None,
+            "performance_tracking_enabled": self.performance_tracker is not None,
         }
 
 
@@ -194,13 +249,16 @@ class OutcomeTracker:
 _outcome_tracker: Optional[OutcomeTracker] = None
 
 
-def initialize_outcome_tracker(kelly_engine=None, ic_outcome_store=None) -> OutcomeTracker:
+def initialize_outcome_tracker(
+    kelly_engine=None, ic_outcome_store=None, performance_tracker=None,
+) -> OutcomeTracker:
     """Initialize global outcome tracker.
-    
+
     Args:
         kelly_engine: Kelly engine for Agent 10.
         ic_outcome_store: Outcome store for Agent 12.
-    
+        performance_tracker: Strategy performance tracker for Kelly calibrator.
+
     Returns:
         Initialized outcome tracker.
     """
@@ -208,8 +266,12 @@ def initialize_outcome_tracker(kelly_engine=None, ic_outcome_store=None) -> Outc
     _outcome_tracker = OutcomeTracker(
         kelly_engine=kelly_engine,
         ic_outcome_store=ic_outcome_store,
+        performance_tracker=performance_tracker,
     )
-    logger.info("outcome_tracker_initialized")
+    logger.info(
+        "outcome_tracker_initialized",
+        performance_tracking=performance_tracker is not None,
+    )
     return _outcome_tracker
 
 
