@@ -1039,6 +1039,9 @@ class MarketFilter:
                     MarketModel.id == price_sum_subquery.c.market_id,
                 )
                 .filter(MarketModel.status == "open")
+                .filter(
+                    (MarketModel.end_date.is_(None)) | (MarketModel.end_date > func.now())
+                )
                 .filter(MarketModel.id.in_(session.query(tradeable_market_ids.c.market_id)))
                 .filter(
                     func.abs(price_sum_subquery.c.total_price - 1.0) >= float(min_deviation)

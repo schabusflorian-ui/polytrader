@@ -1179,6 +1179,22 @@ class TradePlanner:
         except Exception as e:
             logger.warning("rotation_market_fetch_failed", error=str(e))
 
+        # Remove markets whose end_date has already passed.
+        # The main filter_markets() checks this, but bypass paths (insider
+        # priority, statistical arbitrage, rotation) can inject markets
+        # that skip the time-to-close guard.
+        pre_expired_count = len(markets)
+        markets = [
+            m for m in markets
+            if (ttc := m.time_until_close()) is None or ttc > 0
+        ]
+        if len(markets) < pre_expired_count:
+            logger.info(
+                "expired_markets_removed",
+                removed=pre_expired_count - len(markets),
+                remaining=len(markets),
+            )
+
         # Remove near-resolved markets (all outcomes at extreme prices)
         pre_resolved_count = len(markets)
         try:

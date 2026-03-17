@@ -779,6 +779,14 @@ class SignalToOrderPipeline:
             if not market:
                 continue
 
+            # Extract strategy_id from signal (same pattern as integrated evaluation path)
+            strategy_id = None
+            if signal.contributing_strategies:
+                if signal.strategy_weights:
+                    strategy_id = max(signal.strategy_weights.items(), key=lambda x: x[1])[0]
+                else:
+                    strategy_id = signal.contributing_strategies[0]
+
             # Create order
             order = Order(
                 id=str(uuid.uuid4()),
@@ -788,6 +796,8 @@ class SignalToOrderPipeline:
                 order_type=OrderType.LIMIT,
                 quantity=result.recommended_size,
                 price=request.entry_price,
+                strategy_id=strategy_id,
+                metadata={"strategy_name": strategy_id} if strategy_id else {},
             )
 
             # Validate with risk manager
