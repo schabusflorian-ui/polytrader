@@ -223,7 +223,7 @@ class SafetyConfig:
             max_category_exposure_pct=0.35,  # 35% max per category
             max_single_position_pct=0.10,  # 10% max per position
             # Moderate drawdown limits
-            max_daily_drawdown_pct=0.05,  # 5% daily
+            max_daily_drawdown_pct=0.10,  # 10% daily
             max_weekly_drawdown_pct=0.12,  # 12% weekly
             max_drawdown_pct=0.20,  # 20% max
             # Reasonable rate limits
