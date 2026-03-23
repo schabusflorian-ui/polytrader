@@ -109,3 +109,39 @@ htmlcov/
 # Railway deployment (DO NOT COMMIT SECRETS)
 .env.railway
 backtest_results_from_cloud.json
+
+# ============================================================
+# Repository cleanup: prevent re-tracking of removed files
+# ============================================================
+
+# Development tool configs (per-developer, may contain credentials)
+.claude/
+.temp/
+
+# Block loose scripts at root (use scripts/ directory)
+/*.py
+/*.sh
+/*.sql
+
+# Block stray markdown at root (whitelist project essentials)
+/*.md
+!/README.md
+!/CLAUDE.md
+!/ARCHITECTURE.md
+!/CONTRIBUTING.md
+!/CHANGELOG.md
+
+# AI agent prompts (internal development artifacts)
+PROMPTS/
+
+# Data caches and reports (generated artifacts)
+data/cache/
+reports/
+
+# Internal documentation subdirectories
+docs/archive/
+docs/audit/
+docs/bugs/
+docs/fixes/
+docs/learnings/
+docs/testing/
