@@ -1,6 +1,6 @@
 # Polytrader Frontend
 
-Simple React + TypeScript frontend for Polytrader internal interfaces.
+React + TypeScript dashboard for the Polytrader trading platform.
 
 ## Setup
 

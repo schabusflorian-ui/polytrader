@@ -145,3 +145,20 @@ docs/bugs/
 docs/fixes/
 docs/learnings/
 docs/testing/
+
+# Internal operational reports (phase-specific, not user-facing)
+docs/operations/deployment/
+docs/operations/production/
+
+# Strategy prompts (internal IP)
+docs/agent_prompts/
+
+# Agent-specific operational guides (internal)
+docs/agents/AGENT_0*
+
+# Code audit files (internal technical debt tracking)
+.cursor/
+
+# Runtime artifacts
+scripts/railway/upload_progress.json
+scripts/diagnostics/DIAGNOSTIC_RESULTS.md

@@ -99,8 +99,6 @@ Navigate polytrader's documentation by topic.
 | [agents/AGENT_COMPETITION_SETUP.md](agents/AGENT_COMPETITION_SETUP.md) | Competition framework |
 | [agents/AGENT_BACKTEST_TROUBLESHOOTING.md](agents/AGENT_BACKTEST_TROUBLESHOOTING.md) | Debugging agent backtests |
 
-Agent-specific guides: `agents/AGENT_XX_*.md`
-
 ## Operations & Deployment
 
 | Document | Purpose |
@@ -114,8 +112,4 @@ Agent-specific guides: `agents/AGENT_XX_*.md`
 | [operations/BACKTEST_CLI_USAGE.md](operations/BACKTEST_CLI_USAGE.md) | Backtest CLI |
 | [operations/ALERT_TUNING_GUIDE.md](operations/ALERT_TUNING_GUIDE.md) | Alert configuration |
 
-Subdirectories: [runbooks/](operations/runbooks/) | [deployment/](operations/deployment/) | [production/](operations/production/) | [monitoring/](operations/monitoring/)
-
-## Strategy Prompts
-
-[agent_prompts/](agent_prompts/) — Agent strategy prompts and implementation guides.
+Subdirectories: [runbooks/](operations/runbooks/) | [monitoring/](operations/monitoring/)

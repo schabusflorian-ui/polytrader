@@ -1,7 +1,7 @@
 #!/bin/bash
 # Quick database data check
 
-DB_URL="postgresql://florianschabus@localhost:5432/polytrader"
+DB_URL="${DATABASE_URL:-postgresql://localhost:5432/polytrader}"
 
 echo "================================"
 echo "DATA AVAILABILITY CHECK"

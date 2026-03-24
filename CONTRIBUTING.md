@@ -12,7 +12,7 @@
 
 ```bash
 # Clone the repository
-git clone https://github.com/schabusflorian-ui/polytrader.git
+git clone https://github.com/polytrader-org/polytrader.git
 cd polytrader
 
 # Create virtual environment

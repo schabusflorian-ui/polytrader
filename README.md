@@ -63,7 +63,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for system design decisions and ADRs.
 ### Installation
 
 ```bash
-git clone https://github.com/schabusflorian-ui/polytrader.git
+git clone https://github.com/polytrader-org/polytrader.git
 cd polytrader
 
 python -m venv .venv

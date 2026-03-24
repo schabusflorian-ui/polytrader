@@ -300,7 +300,7 @@ docs(readme): add local development setup
 2. Check for uncommitted changes: `git status`
 3. Review recent work: `git log --oneline -5`
 4. Understand current state before making changes
-5. Check `.cursor/audit/` for known issues and technical debt
+5. Check `docs/ref/GOTCHAS.md` for known issues
 
 ## Before Ending Any Session
 
@@ -388,11 +388,6 @@ When in doubt, ask. When confident, execute. Always verify.
 - **Operational runbooks**: `docs/operations/OPERATIONAL_RUNBOOKS.md`
 - **Incident response**: `docs/operations/INCIDENT_RESPONSE_PLAYBOOK.md`
 - **Deployment runbook**: `docs/operations/DEPLOYMENT_RUNBOOK.md`
-
-### Technical Debt
-- **Known issues**: `.cursor/audit/000_AUDIT_INDEX.md`
-- **P0/P1 bugs**: Check audit index before working on affected components
-- **Async/sync P0s**: `.cursor/audit/020_async_sync_mixing_findings.md`
 
 ### Strategy & Agents
 - **Agent FAQ**: `docs/agents/AUTONOMOUS_AGENTS_FAQ.md`

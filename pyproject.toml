@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [
-    {name = "Florian Schabus", email = "florian@example.com"}
+    {name = "Polytrader Contributors"}
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -79,9 +79,10 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/schabusflorian-ui/polytrader"
-Repository = "https://github.com/schabusflorian-ui/polytrader"
-Issues = "https://github.com/schabusflorian-ui/polytrader/issues"
+Homepage = "https://github.com/polytrader-org/polytrader"
+Repository = "https://github.com/polytrader-org/polytrader"
+Issues = "https://github.com/polytrader-org/polytrader/issues"
+Documentation = "https://github.com/polytrader-org/polytrader/tree/main/docs"
 
 [tool.setuptools.packages.find]
 where = ["src"]
