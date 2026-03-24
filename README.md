@@ -1,56 +1,66 @@
 # Polytrader
 
-Quantitative trading platform for prediction markets. Multi-agent system with factor-based alpha generation, Kelly criterion position sizing, and professional-grade risk controls.
+Quantitative trading platform for prediction markets. Polytrader combines multi-agent strategy competition, factor-based alpha generation, Kelly criterion portfolio optimization, and institutional-grade risk controls into a unified system that ingests real-time market data, generates trading signals, sizes positions, and executes orders — all with full observability and paper trading support.
 
-## Highlights
+Built for prediction markets (Polymarket, Kalshi), where binary outcome contracts create unique opportunities for statistical arbitrage, cross-platform price discrepancies, and information-flow-based strategies.
 
-- **Multi-Agent Architecture** — 19 specialized trading agents with ensemble signal fusion and competitive tournament selection
-- **Factor-Based Alpha** — 50+ computed factors with information coefficient tracking and adaptive weight optimization
-- **Kelly Criterion Sizing** — Full Kelly portfolio optimization with correlation-aware constraints and tail risk adjustments
-- **Professional Risk Controls** — Circuit breakers, drawdown limits, correlation penalties, and tail risk monitoring
-- **Real-Time Execution** — WebSocket price feeds, orderbook analysis, and smart order routing with slippage modeling
-- **Full Observability** — OpenTelemetry tracing, structured logging, Grafana dashboards, and alerting
+## What It Does
+
+**Data Ingestion** — Connects to Polymarket's Gamma, CLOB, and Data APIs to continuously ingest OHLCV price bars, orderbook snapshots, market metadata, and trade flow. Covers 11,000+ markets with 190,000+ historical data points.
+
+**Signal Generation** — 19 specialized trading agents compete in a tournament system, each running distinct strategies: probability shift detection, cross-platform arbitrage, microstructure analysis (orderbook imbalance, informed flow), time decay, and factor-based scoring across 50+ computed market factors.
+
+**Portfolio Construction** — Hierarchical Risk Parity (HRP) optimizer builds diversified portfolios. Kelly criterion engine sizes positions using probability calibration, correlation estimation, and tail risk adjustment. Information Coefficient (IC) tracking continuously validates signal quality.
+
+**Risk Management** — Defense-in-depth: circuit breakers halt trading on excessive drawdown, position limits cap exposure per market, kill switch for emergency stops, correlation penalties prevent concentration, and order rate limiting prevents runaway execution.
+
+**Execution** — Validates signals against live orderbook prices before execution. Estimates slippage, scores market quality, and routes orders through the CLOB API. Paper trading mode provides realistic simulation without capital at risk.
+
+**Observability** — OpenTelemetry distributed tracing, Prometheus-compatible metrics, Grafana dashboards, Slack/email alerting, and structured logging across all 12 Railway services.
 
 ## Architecture
 
 ```
 src/polytrader/
-├── core/             # Domain models, shared types, logging, configuration
-├── signals/          # Alpha signal generation, factor computation, strategy registry
-├── risk/             # Kelly bet sizing, position limits, circuit breakers
-├── execution/        # Order management, broker integration, smart routing
-├── agents/           # Multi-agent trading system (19 specialized agents)
-├── portfolio/        # HRP optimization, portfolio construction, rebalancing
-├── analytics/        # Factor calculation, market analysis, regime detection
-├── data/             # Market data ingestion, OHLCV, orderbooks, storage
-├── orchestration/    # Trading loop coordination, paper trading mode
-├── backtest/         # Historical simulation engine with realistic fills
-├── api/              # FastAPI REST and WebSocket interfaces
-├── safety/           # Risk controls, circuit breakers, drawdown protection
-├── intelligence/     # Insider detection, whale tracking, market intelligence
-├── observability/    # OpenTelemetry metrics, tracing, structured logging
-├── monitoring/       # Alerting, dashboards, health checks
-├── ml/               # Machine learning models for regime detection
-├── optimization/     # Portfolio and parameter optimization
-└── strategy/         # Strategy framework and lifecycle management
+├── core/             # Domain models (Order, Position, Signal, OHLCVBar), types, config, logging
+├── data/             # Market data ingestion from Gamma/CLOB/Data APIs, OHLCV and orderbook storage
+├── signals/          # Alpha signal generation, strategy framework, meta-strategy selection
+├── analytics/        # Information Coefficient tracking, factor calculation, regime detection
+├── risk/             # Kelly criterion sizing, position constraints, exposure management
+├── portfolio/        # HRP optimization, barbell strategies, category diversification, rebalancing
+├── execution/        # Orderbook-aware order validation, slippage estimation, smart routing
+├── agents/           # Multi-agent tournament system with ranking, learning, and parameter versioning
+├── orchestration/    # Trading loop coordination, event bus, task scheduling, state management
+├── safety/           # Circuit breakers, kill switch, position limits, compliance checks, audit logging
+├── backtest/         # Walk-forward analysis, Monte Carlo simulation, bias detection, parameter optimization
+├── api/              # FastAPI REST + WebSocket interfaces for monitoring and control
+├── intelligence/     # UMA dispute resolution monitoring, voter analysis, resolution risk prediction
+├── ml/               # Category prior calculation (Bayesian shrinkage), feature extraction
+├── optimization/     # A/B test manager for strategy variants, online learning, multi-armed bandit
+├── strategy/         # Arbitrage signal generation with signal strength scoring
+├── observability/    # OpenTelemetry metrics, distributed tracing, trading cycle instrumentation
+├── monitoring/       # Alert delivery (Slack/email), SLO tracking, database performance monitoring
+└── revenue/          # Liquidity reward tracking, maker rebate optimization
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for system design decisions and ADRs.
+**670 Python source files | 285,000+ lines of code | 361 test files**
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system design decisions and ADRs (DECISION-001 through DECISION-006).
 
 ## Tech Stack
 
-| Category | Technology |
-|----------|-----------|
-| **Language** | Python 3.11+ |
-| **API** | FastAPI + uvicorn |
-| **Database** | PostgreSQL (async via SQLAlchemy + asyncpg) |
-| **Caching** | Redis (distributed) + in-memory TTL caches |
-| **Observability** | OpenTelemetry, structlog, Grafana |
-| **Data** | pandas, numpy, scipy |
-| **Validation** | Pydantic v2 (strict mode) |
-| **Testing** | pytest (360+ test files) |
-| **Deployment** | Railway (Docker-based, 12 services) |
-| **Frontend** | TypeScript + Vue.js |
+| Category | Technology | Notes |
+|----------|-----------|-------|
+| **Language** | Python 3.11+ | Full type hints, mypy strict mode |
+| **API** | FastAPI + uvicorn | Async REST + WebSocket |
+| **Database** | PostgreSQL 14+ | BRIN indexes, optional TimescaleDB compression |
+| **Caching** | Redis + in-memory TTL | Shared distributed cache across services |
+| **Observability** | OpenTelemetry, structlog, Grafana | Metrics, traces, structured logs, dashboards |
+| **Data** | pandas, numpy, scipy | Numerical computing and statistical analysis |
+| **Validation** | Pydantic v2 (strict mode) | All inputs validated at system boundaries |
+| **Testing** | pytest (361 test files) | Unit, integration, performance, network markers |
+| **Deployment** | Railway (Docker, 12 services) | Auto-deploy on push, health checks, cron backups |
+| **Frontend** | TypeScript + Vue.js | Dashboard for monitoring and control |
 
 ## Quick Start
 
@@ -58,7 +68,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for system design decisions and ADRs.
 
 - Python 3.11+
 - PostgreSQL 14+
-- Redis (optional)
+- Redis (optional, for distributed caching)
 
 ### Installation
 
@@ -72,19 +82,19 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 
 cp .env.example .env
-# Edit .env with your configuration
+# Edit .env with your database URL and API keys
 ```
 
 ### Running Tests
 
 ```bash
-# Unit tests
+# Unit tests (fast, no external dependencies)
 pytest tests/unit/
 
-# With coverage
+# With coverage report
 pytest tests/unit/ --cov=src/polytrader --cov-report=term-missing
 
-# Skip slow/network tests
+# Skip slow and network-dependent tests
 pytest tests/unit/ -m "not slow and not network"
 ```
 
@@ -103,37 +113,39 @@ docker-compose up -d
 
 ## Deployment
 
-The platform runs on Railway with 12 services. See [railway.toml](railway.toml) for service configuration and [docs/operations/](docs/operations/) for deployment guides.
+Polytrader runs on Railway as 12 coordinated services. Each service is independently deployable with its own resource allocation, health checks, and restart policy. See [railway.toml](railway.toml) for configuration.
 
-| Service | Purpose |
-|---------|---------|
-| `api` | FastAPI backend (REST + WebSocket) |
-| `trading loop` | Trading orchestrator (paper trading mode) |
-| `data-collection` | Market data ingestion |
-| `polytrader-factors` | Factor pre-computation |
-| `orderbook-collection` | Orderbook snapshots |
-| `insider-detection` | Fresh wallet detection |
-| `polytrader-whales` | Whale tracking |
-| `whale-monitoring` | Tiered whale monitoring |
-| `polytrader-intelligence` | Analytics service |
-| `backtest` | On-demand research (batch) |
+| Service | Purpose | Resources |
+|---------|---------|-----------|
+| `api` | FastAPI backend — REST endpoints + WebSocket streaming | 3 GB RAM |
+| `trading loop` | Main trading orchestrator — signal generation, risk checks, order execution | 2 GB RAM |
+| `data-collection` | Continuous market data ingestion from Polymarket APIs | 768 MB RAM |
+| `polytrader-factors` | Pre-computes 50+ market factors on a schedule | 1.5 GB RAM |
+| `orderbook-collection` | Periodic orderbook snapshots for microstructure analysis | 384 MB RAM |
+| `insider-detection` | Monitors for fresh wallet activity and insider trading patterns | 768 MB RAM |
+| `polytrader-whales` | Tracks large position holders and their trading activity | 384 MB RAM |
+| `whale-monitoring` | Tiered whale monitoring with position snapshot tracking | 384 MB RAM |
+| `polytrader-intelligence` | Analytics service for market intelligence and UMA disputes | 384 MB RAM |
+| `backtest` | On-demand backtesting engine (batch, scaled to 0 when idle) | 8 GB RAM |
+| `backup-daily` | Automated daily database backup (cron: 02:00 UTC) | — |
+| `backup-weekly` | Automated weekly database backup (cron: Sunday 03:00 UTC) | — |
 
 ## Documentation
 
-| Section | Description |
-|---------|-------------|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | System design, ADRs, data flow |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, code style, PR process |
-| [docs/](docs/README.md) | Full documentation index |
-| [docs/guides/](docs/guides/) | Developer onboarding and setup |
-| [docs/architecture/](docs/architecture/) | Design patterns and module boundaries |
-| [docs/api/](docs/api/) | API contracts and references |
-| [docs/trading/](docs/trading/) | Strategies, risk, signals, arbitrage |
-| [docs/data/](docs/data/) | Data pipelines and market data |
-| [docs/agents/](docs/agents/) | Agent system documentation |
-| [docs/operations/](docs/operations/) | Deployment, monitoring, runbooks |
-| [docs/ref/](docs/ref/) | Quick references and cheat sheets |
-| [examples/](examples/) | Working code examples |
+| Section | What You'll Find |
+|---------|-----------------|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | System design decisions (ADRs), data flow diagrams, component boundaries, latency budgets |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, code style (black/isort/ruff/mypy), testing, git workflow, PR process |
+| [docs/](docs/README.md) | Full documentation index — 80+ documents organized by topic |
+| [docs/guides/](docs/guides/) | Developer onboarding, environment variables, database setup, production quick start |
+| [docs/architecture/](docs/architecture/) | Visual diagrams, design patterns, module boundaries, scalability planning |
+| [docs/api/](docs/api/) | REST endpoint reference, API contracts, historical data access, risk API |
+| [docs/trading/](docs/trading/) | Strategy development, Kelly sizing, factor-based approaches, risk controls, arbitrage |
+| [docs/data/](docs/data/) | Polymarket API guide, historical data access, orderbook collection, rate limiting |
+| [docs/agents/](docs/agents/) | Agent system FAQ, deployment status, competition framework, troubleshooting |
+| [docs/operations/](docs/operations/) | Deployment runbook, incident response, Railway operations, alert tuning |
+| [docs/ref/](docs/ref/) | Quick reference cheat sheets for services, APIs, common traps, and failed approaches |
+| [examples/](examples/) | 15 working code examples covering strategies, portfolio optimization, data access, agents |
 
 ## License
 
