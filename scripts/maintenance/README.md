@@ -176,7 +176,7 @@ Should show 90%+ cache hit rate.
 - **Impact**: Prevent future idle-in-transaction issues
 - **Effort**: 2-3 days of code review and testing
 
-See the comprehensive analysis in [/Users/florianschabus/.claude/plans/lexical-cooking-ullman.md] for details.
+See the database health verification scripts for details.
 
 ---
 
@@ -208,6 +208,6 @@ WHERE query LIKE '%autovacuum%';
 ## Support
 
 For questions or issues:
-1. Check the comprehensive analysis: [/Users/florianschabus/.claude/plans/lexical-cooking-ullman.md]
+1. Review the database health verification scripts
 2. Run health check: `railway run bash -c 'psql "$DATABASE_URL" -f scripts/maintenance/verify_database_health.sql'`
 3. Check Railway logs: `railway logs --follow`

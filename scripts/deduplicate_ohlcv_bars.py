@@ -10,7 +10,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-sys.path.insert(0, '/Users/florianschabus/polytrader')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import get_database

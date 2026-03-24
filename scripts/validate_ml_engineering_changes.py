@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 # Add project root to path
-sys.path.insert(0, '/Users/florianschabus/polytrader')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
 from polytrader.core.logging import get_logger
 from polytrader.core.types import Timeframe

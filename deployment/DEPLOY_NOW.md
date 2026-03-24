@@ -31,7 +31,7 @@ python3 --version
 ### 2. Install Dependencies
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 
 # Install required packages
 pip install numpy scipy pyyaml
@@ -73,7 +73,7 @@ print('✅ Database OK')
 ### Option 1: Full Week 1-2 Deployment (Recommended)
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 
 # Run complete deployment
 python3 deployment/deploy.py --phase full
@@ -302,7 +302,7 @@ pip install numpy scipy
 
 ```bash
 # Add to PYTHONPATH
-export PYTHONPATH=/Users/florianschabus/polytrader/src:$PYTHONPATH
+export PYTHONPATH=<project-root>/src:$PYTHONPATH
 
 # Or install in development mode
 pip install -e .
@@ -362,7 +362,7 @@ cat deployment/config.yaml
 ## 🎯 Command to Run NOW
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 python3 deployment/deploy.py --phase full
 ```
 
@@ -389,14 +389,14 @@ After running deployment:
 ### Execute Now:
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 python3 deployment/deploy.py --phase full
 ```
 
 ### Or Demo First:
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 python3 deployment/demo_deployment.py
 ```
 

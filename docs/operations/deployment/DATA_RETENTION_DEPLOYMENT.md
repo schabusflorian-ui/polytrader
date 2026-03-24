@@ -400,4 +400,4 @@ After Phase 2 (Data Retention) is complete:
 - **Phase 3**: Right-size service allocations (Days 11-14)
 - **Phase 4**: Check TimescaleDB availability (Days 15-21)
 
-**Reference:** [Full optimization plan](/Users/florianschabus/.claude/plans/indexed-hopping-lemur.md)
+**Reference:** See `RIGHT_SIZING_GUIDE.md` for the full optimization plan.

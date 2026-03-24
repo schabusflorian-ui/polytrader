@@ -23,7 +23,7 @@ These strategies analyze **orderbook dynamics** to detect trading opportunities:
 ## Step 1: Register Strategies (One-Time Setup)
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 python scripts/register_agent_15.py
 ```
 

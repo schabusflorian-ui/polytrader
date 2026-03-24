@@ -104,7 +104,7 @@ with db.session() as session:
 
 **Command**:
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 venv310/bin/python scripts/monitor_factor_ic_weekly.py
 ```
 
@@ -356,7 +356,7 @@ Add to crontab (`crontab -e`):
 
 ```bash
 # Weekly Factor IC Monitoring (every Monday at 9:00 AM)
-0 9 * * 1 cd /Users/florianschabus/polytrader && venv310/bin/python scripts/monitor_factor_ic_weekly.py >> /var/log/polytrader/ic_monitoring.log 2>&1
+0 9 * * 1 cd <project-root> && venv310/bin/python scripts/monitor_factor_ic_weekly.py >> /var/log/polytrader/ic_monitoring.log 2>&1
 
 # Email results (optional)
 5 9 * * 1 tail -50 /var/log/polytrader/ic_monitoring.log | mail -s "Weekly Factor IC Report" you@example.com

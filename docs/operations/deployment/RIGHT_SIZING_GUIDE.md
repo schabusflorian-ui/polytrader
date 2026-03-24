@@ -424,6 +424,6 @@ Monitor each for 72 hours before next reduction.
 
 - [REDIS_ADOPTION_RAILWAY.md](./REDIS_ADOPTION_RAILWAY.md) - Phase 1
 - [DATA_RETENTION_DEPLOYMENT.md](./DATA_RETENTION_DEPLOYMENT.md) - Phase 2
-- [Full Optimization Plan](/Users/florianschabus/.claude/plans/indexed-hopping-lemur.md)
+- [DATA_RETENTION_DEPLOYMENT.md](./DATA_RETENTION_DEPLOYMENT.md) - Phase 2 details
 - [F6 Retention Report](../audit/F6_RETENTION_POLICY_REPORT.md)
 - [Agent 6 Cost Report](../audit/AGENT_6_PERFORMANCE_CACHE_COST_REPORT.md)

@@ -11,7 +11,7 @@
 ### Start Paper Trading (Recommended Settings)
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 
 # Run for 24 hours
 python3 scripts/agent_02_paper_trading.py --duration 24

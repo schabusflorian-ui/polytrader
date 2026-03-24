@@ -11,7 +11,7 @@ Previously, we had excellent IC analysis (IC = 0.491 for momentum) but weights e
 ## ✅ Validation (Run This First!)
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 venv310/bin/python scripts/validate_factor_integration.py
 ```
 
@@ -108,13 +108,13 @@ factor_weights:
 crontab -e
 
 # Add this line (runs every Monday at 9 AM)
-0 9 * * 1 /Users/florianschabus/polytrader/venv310/bin/python /Users/florianschabus/polytrader/scripts/monitor_factor_ic_weekly.py
+0 9 * * 1 <project-root>/venv310/bin/python <project-root>/scripts/monitor_factor_ic_weekly.py
 ```
 
 ### Run Manually
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 venv310/bin/python scripts/monitor_factor_ic_weekly.py
 ```
 
@@ -141,7 +141,7 @@ IC Drift Analysis:
 ### Dry Run (Recommended First)
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 venv310/bin/python scripts/optimize_factor_weights.py --dry-run
 ```
 

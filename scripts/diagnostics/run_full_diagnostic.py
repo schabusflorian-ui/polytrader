@@ -266,7 +266,7 @@ def run_full_diagnostic():
    1. START DATA COLLECTION (most important):
       
       # Terminal 1: Start real-time OHLCV collection
-      cd /Users/florianschabus/polytrader
+      cd <project-root>
       source .venv/bin/activate
       python scripts/core/start/start_realtime_collection.py --all --ohlcv-interval 5
       

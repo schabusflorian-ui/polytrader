@@ -69,7 +69,7 @@ def test_monitoring_endpoint():
     except requests.exceptions.ConnectionError:
         print("\n⚠️  Server not running!")
         print("\n   To start the server:")
-        print("   cd /Users/florianschabus/polytrader")
+        print("   cd <project-root>")
         print("   source .venv/bin/activate")
         print("   uvicorn polytrader.api.main:app --reload --port 8000")
         print("\n   Then run this script again.")

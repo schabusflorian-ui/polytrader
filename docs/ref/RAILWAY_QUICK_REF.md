@@ -8,8 +8,8 @@ One-page cheat sheet. For full details see [`docs/RAILWAY_OPERATIONS.md`](../RAI
 
 ```bash
 # Railway CLI path (already installed)
-/Users/florianschabus/.local/bin/railway login
-/Users/florianschabus/.local/bin/railway link
+railway login
+railway link
 ```
 
 ## Check Service Status

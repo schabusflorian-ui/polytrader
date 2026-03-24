@@ -250,4 +250,4 @@ After Phase 1 is complete and verified:
 
 - [REDIS_DEPLOYMENT.md](../REDIS_DEPLOYMENT.md) - Original deployment guide
 - [src/polytrader/core/cache.py](../../src/polytrader/core/cache.py) - Cache abstraction implementation
-- [Plan](/Users/florianschabus/.claude/plans/indexed-hopping-lemur.md) - Full optimization plan
+- [RIGHT_SIZING_GUIDE.md](./RIGHT_SIZING_GUIDE.md) - Full optimization plan

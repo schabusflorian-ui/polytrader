@@ -5,7 +5,7 @@
 ### Register Agent 02
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 python3 scripts/register_agent_02.py
 ```
 

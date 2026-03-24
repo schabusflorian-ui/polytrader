@@ -102,7 +102,7 @@ No Signals Generated
 
 **1. Start OHLCV Data Collection** (CRITICAL)
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 source .venv/bin/activate
 
 # Start real-time OHLCV collection (runs continuously)
@@ -154,7 +154,7 @@ All diagnostic scripts are in `scripts/diagnostics/`:
 
 Run any script with:
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 source .venv/bin/activate
 python scripts/diagnostics/<script_name>.py
 ```

@@ -28,7 +28,7 @@ pytestmark = requires_postgres_compatible_db
 
 
 # Add parent directory to path
-sys.path.insert(0, '/Users/florianschabus/polytrader')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
 
 def test_section(name: str):

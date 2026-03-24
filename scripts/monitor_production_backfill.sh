@@ -3,7 +3,7 @@
 # Production Backfill Monitor
 # Shows real-time progress, errors, and statistics
 
-LOG_FILE=$(ls -t /Users/florianschabus/polytrader/logs/production_backfill_*.log 2>/dev/null | head -1)
+LOG_FILE=$(ls -t <project-root>/logs/production_backfill_*.log 2>/dev/null | head -1)
 
 if [ -z "$LOG_FILE" ]; then
     echo "❌ No production backfill log file found"

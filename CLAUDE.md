@@ -214,7 +214,7 @@ Full details: `docs/ref/SERVICES.md`. Source of truth: `railway.toml`.
 - **DB proxy timeout**: 5 min idle. `pool_recycle = 280s` mitigates this.
 - **Restart policy**: `ON_FAILURE`, max 3 retries. Then stays down — manual redeploy needed.
 - **Health checks**: Only `api` and `data-collection` have HTTP health checks. All others are workers.
-- **Railway CLI**: `/Users/florianschabus/.local/bin/railway`
+- **Railway CLI**: `railway` (install via `curl -fsSL https://railway.com/install.sh | sh`)
 
 ### Database
 

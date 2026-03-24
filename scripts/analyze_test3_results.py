@@ -353,5 +353,5 @@ def analyze_trades(backtest_file: Path) -> None:
 
 
 if __name__ == "__main__":
-    backtest_file = Path("/Users/florianschabus/polytrader/reports/backtest_real_data_20260209_114841.json")
+    backtest_file = Path(__file__).resolve().parent.parent / "reports" / "backtest_real_data_20260209_114841.json"
     analyze_trades(backtest_file)

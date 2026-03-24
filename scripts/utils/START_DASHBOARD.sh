@@ -19,4 +19,4 @@ echo "Press Ctrl+C to stop the dashboard"
 echo ""
 
 # Start streamlit
-/Users/florianschabus/Library/Python/3.9/bin/streamlit run dashboard/app.py
+streamlit run dashboard/app.py

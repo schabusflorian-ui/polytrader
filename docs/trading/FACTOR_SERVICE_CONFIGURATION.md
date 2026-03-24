@@ -260,7 +260,7 @@ Look for:
 
 ## References
 
-- [Quantitative Deep Dive Plan](/Users/florianschabus/.claude/plans/robust-yawning-garden.md)
-- [Database Configuration](/Users/florianschabus/polytrader/src/polytrader/data/storage/database.py)
-- [Factor Calculation Service](/Users/florianschabus/polytrader/src/polytrader/analytics/factors/factor_calculation_service.py)
-- [Migration 079](/Users/florianschabus/polytrader/migrations/079_add_factor_latency_indexes.sql)
+- [Factor Weight Documentation](./FACTOR_WEIGHT_COMPREHENSIVE_DOCUMENTATION.md)
+- [Database Configuration](<project-root>/src/polytrader/data/storage/database.py)
+- [Factor Calculation Service](<project-root>/src/polytrader/analytics/factors/factor_calculation_service.py)
+- [Migration 079](<project-root>/migrations/079_add_factor_latency_indexes.sql)

@@ -294,8 +294,7 @@ Watch for `filtered_count > 0` in local logs.
 - `VOLUME_FILTER_FIX_DEPLOYMENT.md` - This status document
 
 **Reference:**
-- Plan file: `/Users/florianschabus/.claude/plans/toasty-crunching-blossom.md`
-- Detailed investigation in plan file addendum
+- Detailed investigation documented in code comments and commit history
 
 ---
 

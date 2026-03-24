@@ -391,7 +391,7 @@ tail -f logs/polytrader.log  # If logging to file
 
 ```bash
 # Start monitoring 50 markets with full risk controls:
-cd /Users/florianschabus/polytrader
+cd <project-root>
 venv311/bin/python scripts/run_paper_trading.py
 
 # Let it run, come back in an hour to see:

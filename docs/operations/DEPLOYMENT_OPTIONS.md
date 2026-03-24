@@ -493,8 +493,8 @@ pkill -f cross_platform_data_collector
 caffeinate -s &
 
 # Restart
-cd /Users/florianschabus/polytrader
-export PYTHONPATH="/Users/florianschabus/polytrader/src"
+cd <project-root>
+export PYTHONPATH="<project-root>/src"
 export DATABASE_URL="postgresql://..."
 nohup python3 -m polytrader.data.collectors.cross_platform_data_collector 60 > /tmp/data_collector.log 2>&1 &
 

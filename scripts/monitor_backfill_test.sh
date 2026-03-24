@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Monitor the stratified backfill test
-LOG_FILE=$(ls -t /Users/florianschabus/polytrader/logs/test_backfill_*.log 2>/dev/null | head -1)
+LOG_FILE=$(ls -t <project-root>/logs/test_backfill_*.log 2>/dev/null | head -1)
 
 echo "==================================="
 echo "Stratified Backfill Test Monitor"

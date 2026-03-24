@@ -135,5 +135,4 @@ This connection pool tuning is **Phase 1** of the canonicalization fix. For comp
 ## References
 
 - **Code**: `src/polytrader/data/storage/database.py` (lines 36-130)
-- **Plan**: `/Users/florianschabus/.claude/plans/vast-marinating-mochi.md`
-- **Impact Analysis**: See plan file for detailed impact on data freshness, trading, latency
+- **Impact Analysis**: See code comments for detailed impact on data freshness, trading, latency

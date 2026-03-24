@@ -118,7 +118,7 @@
   ┌───────────────────────────────────────────────────────────────┐
   │                         CRON JOB                               │
   │                                                                │
-  │    */5 * * * * /Users/florianschabus/polytrader/              │
+  │    */5 * * * * <project-root>/              │
   │                scripts/collect_trades_continuous.sh           │
   │                                                                │
   │    Runs every 5 minutes                                       │
@@ -195,7 +195,7 @@
   🔄 Next Step:
      Enable continuous collection:
      > crontab -e
-     > Add: */5 * * * * /Users/florianschabus/polytrader/
+     > Add: */5 * * * * <project-root>/
                         scripts/collect_trades_continuous.sh
 
 

@@ -8,7 +8,7 @@ import os
 import psycopg2
 import re
 
-sys.path.insert(0, '/Users/florianschabus/polytrader/src')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src'))
 
 from polytrader.data.polymarket.gamma_client import GammaClient
 

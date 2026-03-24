@@ -58,7 +58,7 @@ pip install numpy scipy  # Required for HRP
 
 ```bash
 # Run complete deployment (shadow mode + paper trading)
-cd /Users/florianschabus/polytrader
+cd <project-root>
 python3 deployment/deploy.py --phase full
 
 # This will:

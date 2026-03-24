@@ -7,7 +7,7 @@ Since Railway's internal database URL isn't accessible from outside the network,
 Run these commands in your terminal:
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 
 # Create a one-off Python task
 railway run --detach python3 << 'SCRIPT'

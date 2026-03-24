@@ -11,7 +11,7 @@
 Before deploying, ensure tests are passing locally:
 
 ```bash
-cd /Users/florianschabus/polytrader
+cd <project-root>
 
 # Run quick smoke tests
 pytest tests/unit/test_kelly_sizing.py -v
