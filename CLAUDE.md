@@ -244,7 +244,7 @@ Read these files first:
 - **Failed approaches**: `docs/ref/DECISION_LOG.md`
 - **Railway cheat sheet**: `docs/ref/RAILWAY_QUICK_REF.md`
 - **External APIs**: `docs/ref/API_QUICK_REF.md`
-- **Env vars**: `docs/ENVIRONMENT_VARIABLES.md`
+- **Env vars**: `docs/guides/ENVIRONMENT_VARIABLES.md`
 
 ---
 
@@ -301,7 +301,6 @@ docs(readme): add local development setup
 3. Review recent work: `git log --oneline -5`
 4. Understand current state before making changes
 5. Check `.cursor/audit/` for known issues and technical debt
-6. Check if a task template applies to your work — read `PROMPTS/TEMPLATES/README.md` and load the relevant template (bug fix, strategy dev, Railway, async/sync, data quality)
 
 ## Before Ending Any Session
 
@@ -326,8 +325,8 @@ This file (CLAUDE.md) applies to **development agents** (AI assistants like you 
 - These are **quantitative trading systems**, not AI assistants
 - Configured via `AgentConfig` parameters, not prompted
 - Follow their own lifecycle: TRAINING → PAPER → CANARY → LIVE
-- See: `docs/AUTONOMOUS_AGENTS_FAQ.md` for details
-- See: `docs/AGENT_DEPLOYMENT_STATUS.md` for current status
+- See: `docs/agents/AUTONOMOUS_AGENTS_FAQ.md` for details
+- See: `docs/agents/AGENT_DEPLOYMENT_STATUS.md` for current status
 
 The two systems are separate. Don't confuse instructions for trading agents with your execution authority.
 
@@ -370,26 +369,25 @@ When in doubt, ask. When confident, execute. Always verify.
 ## See Also
 
 ### Quick Reference (read FIRST for operational work)
-- **Task templates**: `PROMPTS/TEMPLATES/` (bug fix, strategy dev, Railway, async/sync, data quality)
 - **Service registry**: `docs/ref/SERVICES.md`
 - **Common traps**: `docs/ref/GOTCHAS.md`
 - **Failed approaches**: `docs/ref/DECISION_LOG.md`
 - **Railway cheat sheet**: `docs/ref/RAILWAY_QUICK_REF.md`
 - **External API cheat sheet**: `docs/ref/API_QUICK_REF.md`
-- **Environment variables**: `docs/ENVIRONMENT_VARIABLES.md`
+- **Environment variables**: `docs/guides/ENVIRONMENT_VARIABLES.md`
 - **Service config (source of truth)**: `railway.toml`
 
 ### Architecture & Design
 - **System architecture**: `ARCHITECTURE.md`
 - **ADRs**: `ARCHITECTURE.md` (DECISION-001 through DECISION-006)
-- **Module boundaries**: `docs/MODULE_BOUNDARIES.md`
-- **API contracts**: `docs/API_CONTRACTS.md`
+- **Module boundaries**: `docs/architecture/MODULE_BOUNDARIES.md`
+- **API contracts**: `docs/api/API_CONTRACTS.md`
 
 ### Operations (deep dives)
-- **Railway operations**: `docs/RAILWAY_OPERATIONS.md`
-- **Operational runbooks**: `docs/OPERATIONAL_RUNBOOKS.md`
-- **Incident response**: `docs/INCIDENT_RESPONSE_PLAYBOOK.md`
-- **Deployment runbook**: `docs/DEPLOYMENT_RUNBOOK.md`
+- **Railway operations**: `docs/operations/RAILWAY_OPERATIONS.md`
+- **Operational runbooks**: `docs/operations/OPERATIONAL_RUNBOOKS.md`
+- **Incident response**: `docs/operations/INCIDENT_RESPONSE_PLAYBOOK.md`
+- **Deployment runbook**: `docs/operations/DEPLOYMENT_RUNBOOK.md`
 
 ### Technical Debt
 - **Known issues**: `.cursor/audit/000_AUDIT_INDEX.md`
@@ -397,10 +395,8 @@ When in doubt, ask. When confident, execute. Always verify.
 - **Async/sync P0s**: `.cursor/audit/020_async_sync_mixing_findings.md`
 
 ### Strategy & Agents
-- **Strategy development**: `PROMPTS/README.md`
-- **Agent FAQ**: `docs/AUTONOMOUS_AGENTS_FAQ.md`
-- **Agent status**: `docs/AGENT_DEPLOYMENT_STATUS.md`
-- **Agent prompts**: `PROMPTS/AGENTS/`
+- **Agent FAQ**: `docs/agents/AUTONOMOUS_AGENTS_FAQ.md`
+- **Agent status**: `docs/agents/AGENT_DEPLOYMENT_STATUS.md`
 
 ### All Documentation
-- **Navigation hub**: `docs/README.md` (370+ docs)
+- **Navigation hub**: `docs/README.md`
